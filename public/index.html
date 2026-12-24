@@ -30,6 +30,11 @@
 <div id="rhythm" class="hide"><canvas id="rc"></canvas><div id="lanes"><button aria-label="Left"></button><button aria-label="Down"></button><button aria-label="Up"></button><button aria-label="Right"></button></div><p id="r-pct"></p></div>
 <div id="result" class="hide"></div>
 <div id="journal" class="hide"><div class="book"><header><h2>Field Journal</h2><span class="tot"><svg viewBox="0 0 24 24"><path d="M12 1.800l3 6.600 7.200.8-5.400 4.900 1.500 7.100L12 17.600l-6.300 3.600 1.500-7.100L1.800 9.200 9 8.400z"/></svg><b id="j-stars">0</b></span><button id="j-close" aria-label="Close journal"><svg viewBox="0 0 24 24"><path d="M5 5l14 14M19 5L5 19"/></svg></button></header><nav role="tablist"><button role="tab" data-tab="missions">Missions</button><button role="tab" data-tab="challenges">Challenges</button><button role="tab" data-tab="wardrobe">Wardrobe</button><button role="tab" data-tab="mutators">Mutators</button><button role="tab" data-tab="help">Controls</button></nav><div id="j-body"></div></div></div>
-<script type="module" src="js/main.js"></script>
+<script>
+// a dropped file would otherwise leave the loading screen up for good: retry once, then say so
+function loadFailed(){try{if(!sessionStorage.sqRetry){sessionStorage.sqRetry=1;setTimeout(function(){location.reload()},1500);return}}catch(e){}
+document.getElementById('bar').style.display='none';document.getElementById('loadt').textContent='The woods did not load properly. Check your connection and refresh the page.'}
+</script>
+<script type="module" src="js/main.js" onerror="loadFailed()" onload="try{delete sessionStorage.sqRetry}catch(e){}"></script>
 </body>
 </html>
