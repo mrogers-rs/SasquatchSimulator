@@ -1,19 +1,32 @@
 // Every sound is synthesised at runtime: no samples, nothing to download.
 import { clamp, pick, mr } from './util.js';
 let C, out, sfx, mus, verb, noiseB, pan = () => 0, vol = () => 1;
+const LOUD = 1.25; let hush; // hush: a silent media element, see session()
 const F = m => 440 * 2 ** ((m - 69) / 12);
 export const audio = {
   ready: false, muted: false, musicOn: true, mode: 'park',
   init() {
-    if (C) { C.resume(); return; }
-    C = new (window.AudioContext || window.webkitAudioContext)(); out = C.createGain(); const comp = C.createDynamicsCompressor(); comp.threshold.value = -14; comp.ratio.value = 5; out.connect(comp).connect(C.destination); out.gain.value = this.muted ? 0 : 0.85;
-    sfx = C.createGain(); mus = C.createGain(); mus.gain.value = this.musicOn ? 0.42 : 0; sfx.connect(out); mus.connect(out);
+    this.session(); if (C) { this.wake(); return; }
+    C = new (window.AudioContext || window.webkitAudioContext)(); out = C.createGain(); const comp = C.createDynamicsCompressor(); comp.threshold.value = -14; comp.ratio.value = 5; out.connect(comp).connect(C.destination); out.gain.value = this.muted ? 0 : LOUD;
+    sfx = C.createGain(); mus = C.createGain(); mus.gain.value = this.musicOn ? 0.75 : 0; sfx.connect(out); mus.connect(out);
     noiseB = C.createBuffer(1, C.sampleRate * 2, C.sampleRate); const d = noiseB.getChannelData(0); for (let i = 0; i < d.length; i++) d[i] = Math.random() * 2 - 1;
     const ir = C.createBuffer(2, C.sampleRate * 1.8, C.sampleRate); for (let c = 0; c < 2; c++) { const a = ir.getChannelData(c); for (let i = 0; i < a.length; i++) a[i] = (Math.random() * 2 - 1) * (1 - i / a.length) ** 3.2; } verb = C.createConvolver(); verb.buffer = ir; const vg = C.createGain(); vg.gain.value = 0.32; verb.connect(vg).connect(out);
-    this.wind = this.loop(420, 0.6, 0.0); this.rush = this.loop(900, 0.4, 0); this.crackle = this.loop(2200, 1.2, 0); this.next = C.currentTime + 0.2; this.step = 0; this.ready = true; C.resume();
+    this.wind = this.loop(420, 0.6, 0.0); this.rush = this.loop(900, 0.4, 0); this.crackle = this.loop(2200, 1.2, 0); this.next = C.currentTime + 0.2; this.step = 0; this.ready = true; this.wake();
+    // browsers may start the context suspended, and phones suspend it after calls, locks and app switches: any touch or key brings it back
+    for (const e of ['touchend', 'pointerup', 'click', 'keydown']) addEventListener(e, () => { if (!this.running && !document.hidden) { this.session(); this.wake(); } }, { capture: true, passive: true });
   },
-  setMuted(m) { this.muted = m; if (out) out.gain.setTargetAtTime(m ? 0 : 0.85, C.currentTime, 0.05); },
-  setMusic(m) { this.musicOn = m; if (mus) mus.gain.setTargetAtTime(m ? 0.42 : 0, C.currentTime, 0.1); },
+  get running() { return !!C && C.state === 'running'; },
+  wake() { if (C && C.state !== 'running') C.resume().catch(() => { }); },
+  /** iPhones treat Web Audio as a ringtone, so the silent switch mutes it. Ask to be treated as media, like a video. */
+  session() {
+    try { if (navigator.audioSession) { navigator.audioSession.type = 'playback'; return; } } catch { }
+    if (!/iP(hone|ad|od)/.test(navigator.userAgent) && !(navigator.maxTouchPoints > 1 && /Mac/.test(navigator.platform))) return;
+    if (!hush) { const n = 4000, b = new Uint8Array(44 + n).fill(128), v = new DataView(b.buffer), w = (o, t) => { for (let i = 0; i < t.length; i++) b[o + i] = t.charCodeAt(i); }; w(0, 'RIFF'); v.setUint32(4, 36 + n, true); w(8, 'WAVEfmt '); v.setUint32(16, 16, true); v.setUint16(20, 1, true); v.setUint16(22, 1, true); v.setUint32(24, 8000, true); v.setUint32(28, 8000, true); v.setUint16(32, 1, true); v.setUint16(34, 8, true); w(36, 'data'); v.setUint32(40, n, true); hush = new Audio(URL.createObjectURL(new Blob([b], { type: 'audio/wav' }))); hush.loop = true; }
+    hush.play().catch(() => { });
+  },
+  sleep(on) { if (on) hush?.pause(); else if (C) { this.session(); this.wake(); } },
+  setMuted(m) { this.muted = m; if (out) out.gain.setTargetAtTime(m ? 0 : LOUD, C.currentTime, 0.05); },
+  setMusic(m) { this.musicOn = m; if (mus) mus.gain.setTargetAtTime(m ? 0.75 : 0, C.currentTime, 0.1); },
   loop(f, q, g) { const s = C.createBufferSource(); s.buffer = noiseB; s.loop = true; const b = C.createBiquadFilter(); b.type = 'bandpass'; b.frequency.value = f; b.Q.value = q; const a = C.createGain(); a.gain.value = g; s.connect(b).connect(a).connect(sfx); s.start(); return { a, b }; },
   /** listener helpers supplied by the game: world position -> pan / volume */
   space(p, v) { pan = p; vol = v; },
