@@ -3,6 +3,36 @@ import { clamp, pick, mr } from './util.js';
 let C, out, sfx, mus, verb, noiseB, pan = () => 0, vol = () => 1;
 const LOUD = 1.25; let hush; // hush: a silent media element, see session()
 const F = m => 440 * 2 ** ((m - 69) / 12);
+/** The collection. t: seconds, f: pitch, to: pitch multiplier at the end, flap: seconds per flap at the start and the end, wet: bubbles, air: hiss, runs: [start, length] bursts */
+export const FARTS = {
+  pop: { t: 0.13, f: 135, to: 0.7, flap: [0.014, 0.02] },
+  toot: { t: 0.32, f: 165, to: 1.5, flap: [0.012, 0.014] },
+  parp: { t: 0.42, f: 105, to: 0.75, flap: [0.018, 0.026] },
+  classic: { t: 0.75, f: 88, to: 0.6, flap: [0.018, 0.045], air: 0.4 },
+  squeaker: { t: 0.7, f: 270, to: 1.9, flap: [0.011, 0.016], air: 0.15 },
+  ripper: { t: 1.0, f: 72, to: 0.85, flap: [0.013, 0.02], air: 0.9 },
+  stutter: { t: 1.0, f: 110, to: 0.7, flap: [0.015, 0.02], runs: [[0, 0.09], [0.15, 0.07], [0.28, 0.08], [0.42, 0.06], [0.54, 0.46]] },
+  afterthought: { t: 1.35, f: 92, to: 0.7, flap: [0.018, 0.03], runs: [[0, 0.6], [1.15, 0.2]], last: 2.2 },
+  motorboat: { t: 1.7, f: 64, to: 0.9, flap: [0.034, 0.05], air: 0.3 },
+  juicy: { t: 1.8, f: 78, to: 0.6, flap: [0.022, 0.06], wet: 16, air: 0.5 },
+  swamp: { t: 2.5, f: 56, to: 0.75, flap: [0.04, 0.085], wet: 30, air: 0.6 },
+  deflate: { t: 2.0, f: 300, to: 0.28, flap: [0.011, 0.05], air: 0.7 },
+  saga: { t: 2.9, f: 84, to: 0.5, flap: [0.016, 0.075], wet: 12, air: 0.5, runs: [[0, 0.9], [1.0, 0.35], [1.42, 1.48]] },
+};
+/** A flapping sawtooth: each flap jumps in pitch and loudness, and flapping slows as the pressure drops. Takes its context so it can also be rendered offline */
+export function gasp(X, d, p, nb) {
+  const T = X.currentTime + 0.01, L = p.t, runs = p.runs || [[0, L]], o = X.createOscillator(), o2 = X.createOscillator(), a = X.createGain(), lp = X.createBiquadFilter(), bp = X.createBiquadFilter(), g2 = X.createGain(); o.type = 'sawtooth'; o2.type = 'square'; g2.gain.value = 0.35; a.gain.setValueAtTime(0, T);
+  runs.forEach(([s, len], n) => { let x = s, open = true; const up = p.last && n === runs.length - 1 && n ? p.last : 1; a.gain.setValueAtTime(0, T + s); while (x < s + len) { const q = x / L, w = p.f * up * (1 + (p.to - 1) * q) * mr(0.88, 1.13); o.frequency.setValueAtTime(w, T + x); o2.frequency.setValueAtTime(w / 2, T + x); a.gain.linearRampToValueAtTime(open ? mr(0.7, 1) : mr(0.04, 0.3), T + x + 0.006); open = !open; x += (p.flap[0] + (p.flap[1] - p.flap[0]) * q) * mr(0.75, 1.3); } a.gain.linearRampToValueAtTime(0, T + Math.max(x, s + len) + 0.012); });
+  lp.type = 'lowpass'; lp.Q.value = 3; lp.frequency.setValueAtTime(900 + p.f * 5, T); lp.frequency.linearRampToValueAtTime(420 + p.f * 1.6, T + L); bp.type = 'peaking'; bp.frequency.value = 400 + p.f; bp.gain.value = 9; const e = X.createGain(); e.gain.value = 1.7; const sat = X.createWaveShaper(), cv = new Float32Array(1025); for (let i = 0; i < 1025; i++) cv[i] = Math.tanh((i / 512 - 1) * 2.6); sat.curve = cv; sat.oversample = '2x'; /* never too loud: saturate, do not crackle */ o.connect(a); o2.connect(g2).connect(a); a.connect(lp).connect(bp).connect(e).connect(sat).connect(d); for (const n of [o, o2]) { n.start(T); n.stop(T + L + 0.15); }
+  if (p.air) { const s = X.createBufferSource(), b = X.createBiquadFilter(), v = X.createGain(), m = X.createGain(); s.buffer = nb; s.loop = true; b.type = 'bandpass'; b.frequency.value = 850; b.Q.value = 0.9; v.gain.value = 0; a.connect(v.gain); m.gain.value = p.air * 0.7; s.connect(b).connect(v).connect(m).connect(d); s.start(T, Math.random()); s.stop(T + L + 0.1); }
+  for (let i = 0; i < (p.wet || 0); i++) { const at = T + L * (0.12 + 0.86 * (i + Math.random()) / p.wet), z = X.createOscillator(), v = X.createGain(), f = mr(130, 340), l = mr(0.03, 0.075); z.frequency.setValueAtTime(f, at); z.frequency.exponentialRampToValueAtTime(f * mr(2.2, 4), at + l); v.gain.setValueAtTime(0, at); v.gain.linearRampToValueAtTime(mr(0.3, 0.7), at + l * 0.3); v.gain.linearRampToValueAtTime(0, at + l); z.connect(v).connect(d); z.start(at); z.stop(at + l + 0.01); }
+}
+let deck = [], lastFart; const LONG = ['ripper', 'motorboat', 'juicy', 'swamp', 'deflate', 'saga'];
+/** Deal from a shuffled deck, so every noise comes round before any repeats; big ones only draw the long, juicy cards */
+export function drawFart(big, k) {
+  let n; if (big) { do n = pick(LONG); while (n === lastFart); } else { if (!deck.length) { deck = Object.keys(FARTS).map(x => [Math.random(), x]).sort((a, b) => a[0] - b[0]).map(x => x[1]); if (deck[0] === lastFart) deck.push(deck.shift()); } n = deck.shift(); }
+  lastFart = n; const p = FARTS[n], st = big ? 1.15 : mr(0.9, 1.12); return { ...p, name: n, t: p.t * st, runs: p.runs?.map(([a, b]) => [a * st, b * st]), f: p.f * mr(0.88, 1.14) / Math.sqrt(k) };
+}
 export const audio = {
   ready: false, muted: false, musicOn: true, mode: 'park',
   init() {
@@ -38,6 +68,7 @@ export const audio = {
     if (!this.ready || this.muted) return; const D = (g = 1, w) => this.dest(pos, g * Math.min(1.4, k), w); let d;
     switch (n) {
       case 'roar': { if (!(d = D(1, 0.7))) return; const T = C.currentTime, len = 1.7, ws = C.createWaveShaper(), cv = new Float32Array(512); for (let i = 0; i < 512; i++) cv[i] = Math.tanh((i / 256 - 1) * 5); ws.curve = cv; const pre = C.createGain(); pre.gain.setValueAtTime(0, T); pre.gain.linearRampToValueAtTime(0.9, T + 0.12); pre.gain.setValueAtTime(0.9, T + 0.9); pre.gain.linearRampToValueAtTime(0, T + len); for (const [f, dt] of [[62, 0], [93, 7], [125, -9]]) { const o = C.createOscillator(); o.type = 'sawtooth'; o.detune.value = dt; o.frequency.setValueAtTime(f * 0.8, T); o.frequency.linearRampToValueAtTime(f * 1.45, T + 0.3); o.frequency.linearRampToValueAtTime(f * 0.62, T + len); const l = C.createOscillator(), lg = C.createGain(); l.frequency.value = 23; lg.gain.value = f * 0.16; l.connect(lg).connect(o.frequency); l.start(T); l.stop(T + len); o.connect(pre); o.start(T); o.stop(T + len); } const nn = C.createBufferSource(); nn.buffer = noiseB; const ng = C.createGain(); ng.gain.value = 0.5; nn.connect(ng).connect(pre); nn.start(T); nn.stop(T + len); for (const [f, q, g] of [[380, 2, 0.8], [850, 3, 0.55], [2300, 4, 0.16]]) { const b = C.createBiquadFilter(); b.type = 'bandpass'; b.Q.value = q; b.frequency.setValueAtTime(f * 0.7, T); b.frequency.linearRampToValueAtTime(f * 1.25, T + 0.35); b.frequency.linearRampToValueAtTime(f * 0.55, T + len); const g2 = C.createGain(); g2.gain.value = g * 0.8; pre.connect(ws); ws.connect(b).connect(g2).connect(d); } this.tone(d, { f: 48, f2: 30, t: 1.4, g: 0.7 }); break; }
+      case 'fart': if (d = D(1.1, 0.18)) { const p = this.gas || FARTS.classic; gasp(C, d, p, noiseB); if (this.musicOn) { const m = mus.gain, T = C.currentTime; m.cancelScheduledValues(T); m.setTargetAtTime(0.12, T, 0.03); m.setTargetAtTime(0.75, T + p.t, 0.25); } } break; // the banjo steps aside
       case 'grunt': if (d = D(0.6, 0.15)) this.voice(d, { f: mr(80, 105), f2: 62, t: 0.24, g: 1.3, vib: 5, fm: [[420, 3, 1], [900, 4, 0.5]] }); break;
       case 'happy': if (d = D(0.6, 0.2)) [0, 0.15, 0.3].forEach((a, i) => this.voice(d, { f: 95 + i * 22, f2: 120 + i * 25, t: 0.15, g: 1.3, vib: 3, at: a, fm: [[500, 3, 1], [1000, 4, 0.5]] })); break;
       case 'scream': if (d = D(0.5, 0.35)) { const f = mr(260, 620); this.voice(d, { f: f, f2: f * mr(1.1, 1.7), t: mr(0.6, 1.2), g: 1, vib: 26, fm: [[900, 4, 1], [1400, 5, 0.8], [2800, 6, 0.4]] }); } break;

@@ -1,6 +1,6 @@
 # Sasquatch Simulator
 
-A 3D browser game: goat-simulator chaos, but you are a terrifying, huggable Sasquatch loose in Pine Hollow. Super jumps, tree-smashing, camper yeeting, a dozen missions, 24 challenges, hats.
+A 3D browser game: goat-simulator chaos, but you are a terrifying, huggable Sasquatch loose in Pine Hollow. Super jumps, tree-smashing, camper yeeting, a dozen missions, 25 challenges, hats.
 
 Live: https://sasquatchsimulator.pages.dev/
 
@@ -13,7 +13,7 @@ Live: https://sasquatchsimulator.pages.dev/
 | C | Belly slide at speed, Squatch Slam in mid-air |
 | E / click | Talk, grab, throw / smash |
 | F | Flip in the air, hug a held friend, flex |
-| Q / R / T | Roar / go limp / dance |
+| Q / R / T / G | Roar / go limp / dance / fart |
 | Tab | Journal: missions, challenges, wardrobe, mutators |
 
 Touch and gamepad are supported too. `?q=low` forces the light graphics mode, `?q=high` the full one.

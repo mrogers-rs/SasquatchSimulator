@@ -3,7 +3,7 @@ import { clamp, lerp, damp, smooth, angDiff, Model, SHINY, VMAT, mr, pick } from
 import { sasquatchBody, Rig, beastEyes, furMesh } from './creature.js';
 import { world, RAPIER, G, GRAV, raycast, Ragdoll } from './physics.js';
 import { height, normalAt, maskData, SKI } from './terrain.js';
-import { audio } from './audio.js';
+import { audio, drawFart } from './audio.js';
 
 const V = THREE.Vector3, UP = new V(0, 1, 0), HALF = 0.72, RAD = 0.52, CY = HALF + RAD; // capsule centre height above the soles
 export const HATS = {
@@ -90,6 +90,22 @@ export class Player {
     const g = this.game, c = this.pos; for (const p of [...g.world.props]) { const t = p.body.translation(), dx = t.x - c.x, dz = t.z - c.z, d = Math.hypot(dx, t.y - c.y, dz); if (d < R && !p.held) { const q = (1 - d / R) * k; this.hitProp(p, new V(dx, 0, dz).normalize(), 16 * q * clamp(220 / p.def.m, 0.35, 1.2), 0.9); } }
     for (const n of g.npcs.list) { const d = n.pos.distanceTo(c); if (n.canHit && d < R * 0.9) { const u = new V().subVectors(n.pos, c).setY(0).normalize().multiplyScalar(13 * k); u.y = 12 * k; n.knock(u, 'shock'); } }
   }
+  fart() {
+    if (this.fartT > 0 && this.fartL - this.fartT < 0.35) return; const g = this.game, s = this.scale, big = this.grounded && this.charge > 0.12 ? this.charge : 0, sbd = !big && Math.random() < 0.1, k = (1 + big * 1.2) * (s > 1.5 ? 1.35 : 1); if (big) { this.charge = 0; }
+    audio.gas = sbd ? { t: 0.14, f: 330, to: 1.6, flap: [0.012, 0.014], name: 'sbd' } : drawFart(big > 0, k); const L = audio.gas.t; audio.play('fart', this.pos, sbd ? 0.35 : k); this.emote = null; this.fartT = this.fartL = Math.max(0.4, L); this.fartK = k * (sbd ? 1.7 : 1); this.fartSmell = 0.4;
+    g.stat('fartN', 1); g.score(sbd ? 'SILENT BUT DEADLY' : big > 0.6 ? 'THUNDER DOWN UNDER' : this.grounded || this.rag ? 'BREAKING WIND' : 'GAS POWERED', sbd ? 150 : 40 + big * 160 | 0); if (big > 0.4) g.shake(0.5 * big);
+    if (!this.grounded && !this.rag && !this.swim && this.state === 'normal' && (this.fartAir || 0) < 2) { this.fartAir = (this.fartAir || 0) + 1; const f = this.fwd(); this.vel.x += f.x * 7; this.vel.z += f.z * 7; this.vel.y = Math.max(this.vel.y, 0) * 0.6 + 11; this.body.setLinvel(this.vel, true); }
+    const f = this.fwd(); for (const p of [...g.world.props]) { if (p.def.boom || p.def.m > 60 * k || p.held) continue; const t = p.body.translation(), dx = t.x - this.pos.x, dz = t.z - this.pos.z, d = Math.hypot(dx, dz); if (d < 3.6 * k && Math.abs(t.y - this.pos.y) < 3 && (dx * f.x + dz * f.z) / (d || 1) < -0.35) this.hitProp(p, new V(dx, 0, dz).normalize(), 7 * k, 0.45); }
+  }
+  /** runs while the gas is escaping */
+  fartTick(dt) {
+    if (!(this.fartT > 0)) return; const g = this.game, W = g.world, s = this.scale, k = this.fartK, f = this.fwd(), c = this.rag ? this.rag.hips.translation() : { x: this.pos.x - f.x * 0.5 * s, y: this.pos.y + 1.1 * s, z: this.pos.z - f.z * 0.5 * s }; this.fartT -= dt;
+    this.fartP = (this.fartP || 0) + dt * 34; while (this.fartP > 1) { this.fartP--; const o = mr(0.2, 1.5) * k; W.puff(c.x - f.x * o, c.y + mr(-0.2, 0.2), c.z - f.z * o, 1, { c: pick(['#9dbb3c', '#b9cc58', '#7f9c30']), sp: 1.1, up: 0.9, s: 1.15 * Math.sqrt(k), r: 0.25, life: 2.3, g: -0.03, a: 0.42 }); }
+    if (this.fartSmell > 0 && (this.fartSmell -= dt) <= 0) {
+      const R = 7.5 * k; let said = 0; for (const n of g.npcs.list) { const d = n.pos.distanceTo(this.pos); if (d > R || n.rag && n.state !== 'held') continue; if (!n.quad && said < 2) { said++; n.say('fart'); } if (n.state !== 'held') n.scared?.(this.pos, !n.quad && d < R * 0.6 && Math.random() < 0.45); }
+      if (W.fire.distanceTo(this.pos) < 5.5) { const F = W.fire; W.puff(F.x, F.y + 0.6, F.z, 44, { c: '#ff8a1e', b: 3, sp: 9, up: 13, s: 2.6, a: 0.9, life: 0.8, g: 0.1, r: 1 }); W.puff(F.x, F.y + 1, F.z, 20, { c: '#a8d83a', b: 2.5, sp: 7, up: 10, s: 1.6, a: 0.9, life: 0.9, g: 0.1 }); g.boomL.position.set(F.x, F.y + 2, F.z); g.boomL.intensity = 740; audio.play('boom', F, 0.9); g.shake(0.9); g.score('OPEN FLAME INCIDENT', 400); if (!this.rag) { const u = new V().subVectors(this.pos, F).setY(0).normalize().multiplyScalar(15); this.flop({ x: u.x, y: 17, z: u.z }); this.autoUp = 2; } }
+    }
+  }
   roar() {
     if (this.roarT > 0.5 || this.rag) return; this.roarT = 1.7; this.emote = null; audio.play('roar', null, 0.95); const g = this.game; g.shake(0.55); const h = this.headPos(); const f = this.fwd(); for (let i = 0; i < 5; i++) setTimeout(() => g.ring(h.clone().addScaledVector(f, 0.8), f), i * 110); g.npcs.scare(this.pos, 34); g.emit('roar', {}); for (const t of g.world.trees.around(this.pos.x, this.pos.z, 9)) g.world.puff(t.x, t.y + t.h * 0.6, t.z, 3, { c: t.kind === 2 ? '#f0a81e' : '#4a6a2c', r: 1.6, sp: 1.5, up: 0.5, s: 0.25, g: 0.12, life: 3, a: 1 });
   }
@@ -115,6 +131,7 @@ export class Player {
 
   // ---------- per frame, before the physics step ----------
   update(dt, input, camYaw) {
+    this.fartTick(dt);
     this.input = input; const g = this.game, s = this.scale; this.lock -= dt; this.attackT = Math.max(0, this.attackT - dt); if (this.attackT === 0) this.throwing = false; this.roarT = Math.max(0, this.roarT - dt); this.reach = Math.max(0, (this.reach || 0) - dt); this.climbCd = (this.climbCd || 0) - dt; this.hugT = Math.max(0, (this.hugT || 0) - dt); if (this.hitPending > 0) { this.hitPending -= dt; if (this.hitPending <= 0) this.smashHit(); }
     if (this.giant > 0) { this.giant -= dt; if (this.giant <= 0) audio.play('power', this.pos, 0.5); } const ts = this.giant > 0 || g.mut.giant ? 2.3 : 1; if (this.scale !== ts && !this.rag) this.setScale(Math.abs(this.scale - ts) < 0.01 ? ts : damp(this.scale, ts, 5, dt));
     const sy = Math.sin(camYaw), cy = Math.cos(camYaw), mx = input.x, mz = input.y; this.moveDir = new V(sy * mz - cy * mx, 0, cy * mz + sy * mx); input.mag = Math.min(1, this.moveDir.length()); if (input.mag > 0.01) this.moveDir.normalize();
@@ -126,7 +143,7 @@ export class Player {
     const was = this.grounded, hd = hit ? hit.time_of_impact ?? hit.toi : 99, gn = this.n; if (hit) { const nn = hit.normal1; gn.set(nn.x, nn.y, nn.z); if (gn.y < 0) gn.negate(); if (gn.y < 0.4 && this.pos.y - height(this.pos.x, this.pos.z) < 0.6) normalAt(this.pos.x, this.pos.z, gn); }
     const wat = -this.pos.y, wdeep = height(this.pos.x, this.pos.z) < -1.2; this.swim = wat > 1.35 * s && wdeep;
     this.grounded = !!hit && this.lock <= 0 && gn.y > 0.42 && hd < (HALF + 0.16) * s + (was ? 0.35 : 0) && this.vel.y < 6 + spA * 0.6 && !this.swim; const relN = this.vel.dot(gn); if (this.grounded && was && relN > 5 && spA > 14) this.grounded = false; // launch off crests
-    if (this.grounded) { if (!was && this.air > 0.12) this.landed(before); this.coyote = 0.12; this.jumps = 0; this.air = 0; } else { if (was) { this.takeoff.copy(this.pos); this.apex = this.pos.y; } this.coyote -= dt; this.air += dt; this.apex = Math.max(this.apex ?? this.pos.y, this.pos.y); }
+    if (this.grounded) { if (!was && this.air > 0.12) this.landed(before); this.coyote = 0.12; this.jumps = 0; this.fartAir = 0; this.air = 0; } else { if (was) { this.takeoff.copy(this.pos); this.apex = this.pos.y; } this.coyote -= dt; this.air += dt; this.apex = Math.max(this.apex ?? this.pos.y, this.pos.y); }
     if (this.swim && !this.wasSwim) { if (before.y < -7) { g.splash(this.pos, 2.5 * s); if (this.air > 0.5) this.landed(before, true); } this.air = 0; this.jumps = 0; } this.wasSwim = this.swim;
     const speedF = g.mut.speed ? 1.5 : 1, sprint = input.sprint && !this.swim, dv = this.moveDir, ski = this.onSnow();
     // slide / crouch / slam
@@ -201,6 +218,7 @@ export class Player {
     if (lt && !this.sliding) { if (this.hugT > 0) { P.uL = [-1.35, 0.5, -0.1]; P.uR = [-1.35, -0.5, 0.1]; P.eL = P.eR = 1.3; P.nx = 0.25; } else { P.uL = [-2.95, 0, 0.12]; P.uR = [-2.95, 0, -0.12]; P.eL = P.eR = 0.35; P.cx *= 0.4; P.nx = -0.1; } }
     if (this.attackT > 0) { const q = 1 - this.attackT / 0.42, w = q < 0.25 ? q / 0.25 : 1 - (q - 0.25) / 0.75, sw = q < 0.25 ? -2.7 : lerp(-2.7, 0.35, smooth(0.25, 0.6, q)); k = 30; if (this.throwing) { P.uL = [sw, 0, 0.1]; P.uR = [sw, 0, -0.1]; P.cx = lerp(0.65, 0.1, w); } else { const a = this.side ? 'uL' : 'uR', z = this.side ? 1 : -1; P[a] = [sw, 0, z * 0.35 * w]; P[this.side ? 'eL' : 'eR'] = 0.4; P.cy += z * lerp(-0.7, 0.5, 1 - w); P.cx += 0.3; } P.jaw = 0.4; }
     if (this.reach > 0) { P.uL = [-1.1, 0, -0.1]; P.uR = [-1.1, 0, 0.1]; P.cx += 0.45; }
+    if (this.fartT > 0 && !this.sliding) { const e = smooth(0, 0.12, this.fartT) * smooth(0, 0.1, this.fartL - this.fartT + 0.03), w = ex(t * 55) * 0.04 * e; P.cx += 0.5 * e; P.hx += 0.12 * e + w; P.hz += w; P.nx -= 0.35 * e; P.ny += 0.75 * e; P.jaw = Math.max(P.jaw, 0.22 * e); if (this.grounded && sp < 4) { P.bob -= 0.16 * e; P.tL[0] -= 0.45 * e; P.sL += 0.7 * e; P.aL -= 0.25 * e; P.tR[0] -= 0.15 * e; P.tR[2] -= 0.35 * e; P.sR += 0.3 * e; if (!lt) { P.uL = [-0.55 * e, 0, -A * 0.75]; P.eL = 0.9; P.uR = [0.3 * e, 0, A * 0.7]; P.eR = 0.9; } } }
     if (this.roarT > 0) { const q = this.roarT / 1.7, e = smooth(0, 0.15, q) * smooth(1, 0.9, q), w = ex(t * 45) * 0.035; P.jaw = 0.85 * e + w; P.nx = -0.5 * e; P.cx = lerp(P.cx, -0.25, e); if (!lt && sp < 12) { P.uL = [-0.5 * e, 0.3, lerp(-A, 0.55, e) + w]; P.uR = [-0.5 * e, -0.3, lerp(A, -0.55, e) - w]; P.eL = P.eR = 0.9; } }
     R.set('hips', P.hx, P.hy, P.hz); R.set('chest', P.cx, P.cy, P.cz); R.set('head', P.nx - P.cx * 0.5, P.ny - P.cy * 0.7, 0); R.set('jaw', P.jaw); R.set('uL', ...P.uL); R.set('uR', ...P.uR); R.elbow('fL', P.eL); R.elbow('fR', P.eR); R.set('hL'); R.set('hR'); R.set('tL', ...P.tL); R.set('tR', ...P.tR); R.set('sL', P.sL); R.set('sR', P.sR); R.set('aL', P.aL); R.set('aR', P.aR); R.apply(k, dt);
     // whole body: yaw, lean, flips; rotate about the belly
