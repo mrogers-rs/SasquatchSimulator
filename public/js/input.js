@@ -3,7 +3,7 @@ export class Input {
   constructor(game) {
     this.g = game; this.k = {}; this.hits = {}; this.look = { x: 0, y: 0 }; this.idleLook = 9; this.stick = { x: 0, y: 0 }; const c = this.c = document.getElementById('c'); this.sens = 1;
     addEventListener('keydown', e => {
-      if (e.target.closest?.('input')) return; const g = this.g, code = e.code;
+      if (e.target.closest?.('input')) return; const g = this.g, code = e.code; if (code === 'Backspace' && g.mission && !g.dialog && !g.ui.open) { e.preventDefault(); if (!e.repeat) g.quitMission(); return; }
       if (g.rhythm) { const l = { ArrowLeft: 0, KeyA: 0, ArrowDown: 1, KeyS: 1, ArrowUp: 2, KeyW: 2, ArrowRight: 3, KeyD: 3 }[code]; if (l !== undefined) { e.preventDefault(); if (!e.repeat) g.lane(l); } return; }
       if (g.dialog) { if (['KeyE', 'Enter', 'Space'].includes(code) && !e.repeat) { e.preventDefault(); g.advance(); } if (code === 'Escape' || code === 'KeyQ') g.closeTalk(); return; }
       if (!g.playing) { if ((code === 'Enter' || code === 'Space') && g.ui.ready && !e.target.closest?.('button, a')) { e.preventDefault(); g.ui.play(true); } return; }
