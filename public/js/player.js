@@ -1,6 +1,6 @@
 import * as THREE from 'three';
 import { clamp, lerp, damp, smooth, angDiff, Model, SHINY, VMAT, mr, pick } from './util.js';
-import { sasquatchBody, Rig, eyes, furMesh } from './creature.js';
+import { sasquatchBody, Rig, beastEyes, furMesh } from './creature.js';
 import { world, RAPIER, G, GRAV, raycast, Ragdoll } from './physics.js';
 import { height, normalAt, maskData, SKI } from './terrain.js';
 import { audio } from './audio.js';
@@ -38,12 +38,13 @@ export class Player {
     furMesh(this.rig, body, this.fu, shells); this.setFur('classic');
     // face
     const hb = this.rig.b.head, hp = body.bones.head, jp = body.bones.jaw;
-    this.eyes = eyes(0.068, 0.108, 2.588 - hp[2], 0.345 - hp[3], { iris: '#1a0500', white: '#ffb828', glow: 0.22, pr: 0.56 }); hb.add(this.eyes);
-    const lidM = new THREE.MeshStandardMaterial({ color: '#4a2c1f', roughness: 0.8 }); this.lids = [1, -1].map(s => { const l = new THREE.Mesh(new THREE.SphereGeometry(0.0795, 16, 10, 0, Math.PI * 2, 0, Math.PI * 0.5), lidM); l.position.set(s * 0.108, 2.588 - hp[2], 0.345 - hp[3]); l.userData.s = s; hb.add(l); return l; });
-    const fang = (x, y, z, h, up) => new THREE.Mesh(new THREE.ConeGeometry(0.02, h, 8), new THREE.MeshStandardMaterial({ color: '#f6eed8', roughness: 0.3 })).translateX(x).translateY(y).translateZ(z).rotateX(up ? 0 : Math.PI);
-    for (const s of [1, -1]) { hb.add(fang(s * 0.075, 2.39 - hp[2], 0.375 - hp[3], 0.1)); hb.add(fang(s * 0.028, 2.4 - hp[2], 0.395 - hp[3], 0.055)); this.rig.b.jaw.add(fang(s * 0.06, 2.415 - jp[2], 0.32 - jp[3], 0.1, true)); }
-    const mouth = new THREE.Mesh(new THREE.SphereGeometry(0.09, 12, 8), new THREE.MeshStandardMaterial({ color: '#5a0f12', roughness: 0.5 })); mouth.scale.set(1.05, 0.6, 0.9); mouth.position.set(0, 2.39 - hp[2], 0.28 - hp[3]); hb.add(mouth);
-    const tongue = new THREE.Mesh(new THREE.SphereGeometry(0.06, 12, 8), new THREE.MeshStandardMaterial({ color: '#d8596a', roughness: 0.35 })); tongue.scale.set(0.9, 0.35, 1.5); tongue.position.set(0, 0.0, 0.1); this.rig.b.jaw.add(tongue);
+    const EY = 2.598 - hp[2], EZ = 0.279 - hp[3], ER = 0.044; this.eyes = beastEyes(ER, 0.088, EY, EZ); hb.add(this.eyes);
+    const lidM = new THREE.MeshStandardMaterial({ color: '#46291f', roughness: 0.7 }), lid = (s, low) => { const l = new THREE.Mesh(new THREE.SphereGeometry(ER * (low ? 1.09 : 1.13), 24, 12, 0, Math.PI * 2, 0, Math.PI * 0.5), lidM); l.position.set(s * 0.088, EY, EZ); l.userData = { s, low }; hb.add(l); return l; };
+    this.lids = [lid(1), lid(-1), lid(1, 1), lid(-1, 1)]; this.gaze = { x: 0, y: 0, tx: 0, ty: 0, t: 0 };
+    const tm = new THREE.MeshStandardMaterial({ color: '#d9c79c', roughness: 0.32 }), fang = (x, y, z, h, up, r = 0.013) => { const f = new THREE.Mesh(new THREE.ConeGeometry(r, h, 10), tm); f.position.set(x, y, z); f.rotation.set(up ? -0.12 : Math.PI + 0.1, 0, 0); return f; }, tooth = (x, y, z) => { const f = new THREE.Mesh(new THREE.SphereGeometry(1, 8, 6), tm); f.scale.set(0.0105, 0.017, 0.007); f.position.set(x, y, z); return f; };
+    for (const s of [1, -1]) { hb.add(fang(s * 0.052, 2.395 - hp[2], 0.342 - hp[3], 0.062)); this.rig.b.jaw.add(fang(s * 0.069, 2.417 - jp[2], 0.338 - jp[3], 0.062, true, 0.012)); for (const x of [0.012, 0.033]) { hb.add(tooth(s * x, 2.41 - hp[2], 0.345 - x * 0.3 - hp[3])); this.rig.b.jaw.add(tooth(s * x, 2.398 - jp[2], 0.33 - x * 0.3 - jp[3])); } }
+    const mouth = new THREE.Mesh(new THREE.SphereGeometry(0.08, 14, 10), new THREE.MeshStandardMaterial({ color: '#3c0a0c', roughness: 0.45 })); mouth.scale.set(1.0, 0.5, 0.85); mouth.position.set(0, 2.4 - hp[2], 0.262 - hp[3]); hb.add(mouth);
+    const tongue = new THREE.Mesh(new THREE.SphereGeometry(0.05, 14, 10), new THREE.MeshStandardMaterial({ color: '#a8404a', roughness: 0.3 })); tongue.scale.set(0.85, 0.28, 1.4); tongue.position.set(0, -0.032, 0.06); this.rig.b.jaw.add(tongue);
     this.hatPos = new THREE.Group(); this.hatPos.position.set(0, 2.88 - hp[2], 0.03 - hp[3]); hb.add(this.hatPos);
     game.scene.add(this.rig.root); this.pivot = new THREE.Group();
 
@@ -82,7 +83,7 @@ export class Player {
     for (const n of g.npcs.list) if (n.canHit && n.pos.distanceTo(this.pos) < R + 1.2 && new V().subVectors(n.pos, this.pos).setY(0).normalize().dot(f) > 0.1) { n.knock(new V(f.x * 17, 11, f.z * 17), 'smash'); hit = true; }
     for (const t of g.world.trees.around(c.x, c.z, 1.1 * this.scale)) if (t.y < this.pos.y + 3) { g.fellTree(t, f, 5); hit = true; }
     for (const k of g.world.cams) if (k.on && Math.hypot(k.pos.x - c.x, k.pos.z - c.z) < R) { g.breakCam(k); hit = true; }
-    if (hit) { g.shake(0.25); g.hitstop(0.05); audio.play('thud', this.pos); g.world.puff(c.x, c.y, c.z, 7, { c: '#fff3c0', sp: 6, up: 4, s: 0.35, g: 0.2, life: 0.35, a: 1 }); }
+    if (hit) { g.shake(0.25); g.hitstop(0.025); audio.play('thud', this.pos); g.world.puff(c.x, c.y, c.z, 7, { c: '#fff3c0', sp: 6, up: 4, s: 0.35, g: 0.2, life: 0.35, a: 1 }); }
   }
   hitProp(p, dir, pow, lift = 0.4) { const m = p.body.mass(); p.body.wakeUp(); p.body.applyImpulse({ x: dir.x * m * pow, y: m * pow * lift, z: dir.z * m * pow }, true); const k = m * p.r * p.r * 0.5; p.body.applyTorqueImpulse({ x: dir.z * k * mr(1, 5), y: k * mr(-3, 3), z: -dir.x * k * mr(1, 5) }, true); this.game.touched(p); if (p.def.boom) this.game.explode(p); if (p.def.quack) audio.play('quack', p.body.translation()); }
   shock(R, k) {
@@ -176,7 +177,7 @@ export class Player {
 
   // ---------- per frame, after the physics step ----------
   animate(dt, t) {
-    const R = this.rig, g = this.game, s = this.scale; this.fu.uTime.value = t; this.fu.uDisco.value = g.mut.disco ? 1 : 0; R.root.scale.setScalar(s); const hb = R.b.head; const bh = g.mut.head ? 2.1 : 1; hb.scale.setScalar(damp(hb.scale.x, bh, 6, dt)); this.blink -= dt; if (this.blink < -0.13) this.blink = mr(1.5, 5); { const cute = this.emote || this.hugT > 0 || this.giant > 0 || (this.held && this.held.cub), shut = this.blink < 0 ? 1.45 : this.rag ? 0.95 : this.roarT > 0 ? -0.05 : cute ? -0.12 : 0.12; this.lidA = damp(this.lidA ?? shut, shut, 26, dt); for (const l of this.lids) l.rotation.set(this.lidA - 0.12, 0, l.userData.s * (cute ? -0.12 : 0.36)); } this.eyes.userData.white.emissiveIntensity = lerp(0.22, 1.7, Math.max(g.night, this.roarT > 0 ? 1 : 0)); this.land = Math.max(0, this.land - dt * 3.2);
+    const R = this.rig, g = this.game, s = this.scale; this.fu.uTime.value = t; this.fu.uDisco.value = g.mut.disco ? 1 : 0; R.root.scale.setScalar(s); const hb = R.b.head; const bh = g.mut.head ? 2.1 : 1; hb.scale.setScalar(damp(hb.scale.x, bh, 6, dt)); this.blink -= dt; if (this.blink < -0.13) this.blink = mr(1.5, 5); { const cute = this.emote || this.hugT > 0 || this.giant > 0 || (this.held && this.held.cub), shut = this.blink < 0 ? 1 : this.rag ? 0.75 : this.roarT > 0 ? 0.12 : cute ? 0.24 : 0.4; this.lidA = damp(this.lidA ?? shut, shut, 30, dt); const L = this.lidA, G = this.gaze; for (const l of this.lids) l.userData.low ? l.rotation.set(Math.PI + 0.42 - L * 0.24 - (cute ? 0.18 : 0), 0, 0) : l.rotation.set(-0.72 + L * 1.02 + G.y * 0.5, 0, l.userData.s * (cute ? -0.1 : 0.2) * (1 - L * 0.6)); if ((G.t -= dt) < 0) { G.t = mr(0.4, 2.4); const c = Math.random() < 0.35; G.tx = c ? 0 : mr(-0.32, 0.32); G.ty = c ? 0 : mr(-0.12, 0.16); } G.x = damp(G.x, G.tx, 32, dt); G.y = damp(G.y, G.ty, 32, dt); for (const e of this.eyes.userData.balls) e.rotation.set(G.y, G.x - e.userData.s * 0.03, 0); } this.eyes.userData.white.emissiveIntensity = lerp(0.16, 2.2, Math.max(g.night, this.roarT > 0 ? 1 : 0)); this.land = Math.max(0, this.land - dt * 3.2);
     if (this.rag) { this.rag.sync(); const h = this.rag.hips.translation(); this.pos.set(h.x, h.y - 0.4, h.z); this.vel.copy(this.rag.hips.linvel()); this.body.setNextKinematicTranslation({ x: h.x, y: h.y, z: h.z }); R.set('jaw', 0.5); R.b.jaw.quaternion.slerp(R.target.jaw, 0.2); return; }
     this.sync(); const v = this.vel, sp = Math.hypot(v.x, v.z), A = this.bodyDef.armDown, lt = this.held, ex = Math.sin, k0 = 14; let k = k0;
     let P = { hx: 0, hy: 0, hz: 0, cx: 0.05, cy: 0, cz: 0, nx: 0, ny: 0, uL: [0, 0, -A], uR: [0, 0, A], eL: 0.35, eR: 0.35, tL: [0, 0, 0], tR: [0, 0, 0], sL: 0.06, sR: 0.06, aL: -0.03, aR: -0.03, jaw: 0, bob: 0, pitch: 0, roll: 0 };

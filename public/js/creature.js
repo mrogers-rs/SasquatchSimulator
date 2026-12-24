@@ -10,14 +10,16 @@ const segD = (px, py, pz, p) => {
 function sdf(prims, x, y, z) {
   let d = 1e3;
   for (const p of prims) {
-    const e = segD(x, y, z, p), k = p.k, h = k - Math.abs(d - e);
+    const e = segD(x, y, z, p), k = p.k;
+    if (p.cut) { const h = k - Math.abs(d + e); d = Math.max(d, -e) + (h > 0 ? h * h / (4 * k) : 0); continue; } // carve (list cuts last)
+    const h = k - Math.abs(d - e);
     d = Math.min(d, e) - (h > 0 ? h * h / (4 * k) : 0);
   }
   return d;
 }
 
 /** bones: {name:[parent,x,y,z]}, prims: [{bone,a,b,ra,rb,tag,k}] */
-export function buildBody(bones, prims, res) {
+export function buildBody(bones, prims, res, soft = res) {
   const mn = [1e9, 1e9, 1e9], mx = [-1e9, -1e9, -1e9];
   for (const p of prims) {
     p.b ??= p.a; p.rb ??= p.ra; p.k ??= 0.12;
@@ -47,7 +49,7 @@ export function buildBody(bones, prims, res) {
     }
   }
   const n = P.length / 3, nor = new Float32Array(n * 3), names = Object.keys(bones), si = new Uint16Array(n * 4), sw = new Float32Array(n * 4);
-  const tagA = new Uint8Array(n), tagB = new Uint8Array(n), tagM = new Float32Array(n), tags = [...new Set(prims.map(p => p.tag))];
+  const tagA = new Uint8Array(n), tagB = new Uint8Array(n), tagM = new Float32Array(n), solid = prims.filter(p => !p.cut), tags = [...new Set(solid.map(p => p.tag))];
   const e = 0.01;
   for (let i = 0; i < n; i++) {
     let x = P[i * 3], y = P[i * 3 + 1], z = P[i * 3 + 2], gx, gy, gz;
@@ -59,8 +61,8 @@ export function buildBody(bones, prims, res) {
     }
     P[i * 3] = x; P[i * 3 + 1] = y; P[i * 3 + 2] = z; nor.set([gx, gy, gz], i * 3);
     const wb = {}, wt = tags.map(() => 0);
-    let best = 1e9; const ds = prims.map(p => { const d = segD(x, y, z, p); if (d < best) best = d; return d; });
-    prims.forEach((p, q) => { const d = ds[q] - best; wb[p.bone] = (wb[p.bone] || 0) + Math.exp(-d / (res * 0.9)); wt[tags.indexOf(p.tag)] += Math.exp(-d / (res * 0.35)); });
+    let best = 1e9; const ds = solid.map(p => { const d = segD(x, y, z, p); if (d < best) best = d; return d; });
+    solid.forEach((p, q) => { const d = ds[q] - best; wb[p.bone] = (wb[p.bone] || 0) + Math.exp(-d / (soft * 0.9)); wt[tags.indexOf(p.tag)] += Math.exp(-d / (soft * 0.35)); });
     const top = Object.entries(wb).sort((a, b) => b[1] - a[1]).slice(0, 4), s = top.reduce((a, b) => a + b[1], 0);
     top.forEach(([b, w], q) => { si[i * 4 + q] = names.indexOf(b); sw[i * 4 + q] = w / s; });
     const o = wt.map((w, q) => [w, q]).sort((a, b) => b[0] - a[0]);
@@ -71,6 +73,14 @@ export function buildBody(bones, prims, res) {
   g.setAttribute('skinIndex', new THREE.BufferAttribute(si, 4)); g.setAttribute('skinWeight', new THREE.BufferAttribute(sw, 4));
   g.setIndex(idx); g.computeBoundingSphere(); g.boundingSphere.radius *= 1.6;
   return { geo: g, bones, names, tags, tagA, tagB, tagM, n };
+}
+
+/** Glue separately meshed parts (same skeleton) into one body, so the head can be far finer than the legs */
+function joinBodies(parts, L) {
+  const g = new THREE.BufferGeometry(), idx = []; let off = 0; const fur = [];
+  for (const p of parts) { for (const i of p.geo.index.array) idx.push(i + off); off += p.n; for (let i = 0; i < p.n; i++) fur.push(lerp(L[p.tags[p.tagA[i]]], L[p.tags[p.tagB[i]]], p.tagM[i])); }
+  for (const [k, n, T] of [['position', 3, Float32Array], ['normal', 3, Float32Array], ['skinIndex', 4, Uint16Array], ['skinWeight', 4, Float32Array]]) { const a = new T(off * n); let o = 0; for (const p of parts) { a.set(p.geo.attributes[k].array, o); o += p.n * n; } g.setAttribute(k, new THREE.BufferAttribute(a, n)); }
+  g.setIndex(idx); g.computeBoundingSphere(); g.boundingSphere.radius *= 1.6; return { geo: g, bones: parts[0].bones, names: parts[0].names, n: off, fur: new Float32Array(fur) };
 }
 
 export function paint(body, palette) {
@@ -125,18 +135,8 @@ export function sasquatchBody(res) {
     { bone: 'hips', a: [0.13, 1.1, -0.14], ra: 0.25, tag: 'fur' }, { bone: 'hips', a: [-0.13, 1.1, -0.14], ra: 0.25, tag: 'fur' },
     { bone: 'chest', a: [0, 1.6, 0.04], b: [0, 1.95, 0], ra: 0.4, rb: 0.42, tag: 'fur', k: 0.25 },
     { bone: 'chest', a: [-0.36, 2.06, -0.06], b: [0.36, 2.06, -0.06], ra: 0.29, tag: 'fur', k: 0.2 },
-    { bone: 'chest', a: [0, 2.12, -0.12], b: [0, 2.3, 0.0], ra: 0.3, rb: 0.24, tag: 'fur', k: 0.2 },
+    { bone: 'chest', a: [0, 2.1, -0.14], b: [0, 2.28, -0.03], ra: 0.28, rb: 0.2, tag: 'fur', k: 0.2 },
     { bone: 'chest', a: [0.18, 1.93, 0.27], ra: 0.17, tag: 'chest', k: 0.12 }, { bone: 'chest', a: [-0.18, 1.93, 0.27], ra: 0.17, tag: 'chest', k: 0.12 },
-    // skull, crest, brow, muzzle
-    { bone: 'head', a: [0, 2.55, 0.1], b: [0, 2.7, 0.04], ra: 0.235, rb: 0.2, tag: 'fur', k: 0.12 },
-    { bone: 'head', a: [0, 2.82, 0.0], ra: 0.13, tag: 'fur', k: 0.2 },
-    { bone: 'head', a: [-0.1, 2.655, 0.275], b: [0.1, 2.655, 0.275], ra: 0.058, tag: 'brow', k: 0.05 },
-    { bone: 'head', a: [-0.09, 2.555, 0.235], b: [0.09, 2.555, 0.235], ra: 0.1, tag: 'face', k: 0.05 },
-    { bone: 'head', a: [-0.055, 2.47, 0.31], b: [0.055, 2.47, 0.31], ra: 0.1, tag: 'face', k: 0.06 },
-    { bone: 'head', a: [0, 2.525, 0.4], ra: 0.05, tag: 'nose', k: 0.03 }, { bone: 'head', a: [0.045, 2.51, 0.385], b: [-0.045, 2.51, 0.385], ra: 0.035, tag: 'nose', k: 0.03 },
-    { bone: 'head', a: [0.27, 2.57, 0.06], ra: 0.06, tag: 'face', k: 0.03 }, { bone: 'head', a: [-0.27, 2.57, 0.06], ra: 0.06, tag: 'face', k: 0.03 },
-    { bone: 'jaw', a: [-0.07, 2.345, 0.27], b: [0.07, 2.345, 0.27], ra: 0.075, tag: 'face', k: 0.02 },
-    { bone: 'jaw', a: [-0.1, 2.32, 0.18], b: [0.1, 2.32, 0.18], ra: 0.1, tag: 'fur', k: 0.05 },
   ];
   for (const s of [1, -1]) {
     const m = p => s > 0 ? p : mir(p), L = s > 0 ? 'L' : 'R';
@@ -152,10 +152,28 @@ export function sasquatchBody(res) {
       ...[-0.1, -0.04, 0.02, 0.075, 0.12].map((x, i) => ({ bone: 'a' + L, a: m([0.33 - x, 0.07, 0.43 - i * 0.0 - Math.abs(x) * 0.25]), ra: i == 4 ? 0.06 : 0.05, tag: 'hand', k: 0.02 })),
     );
   }
-  const body = buildBody(bones, P, res);
-  const L = { brow: 0.42, fur: 1, chest: 0.55, face: 0, nose: 0, hand: 0, foot: 0.45 }, f = new Float32Array(body.n);
-  for (let i = 0; i < body.n; i++) f[i] = lerp(L[body.tags[body.tagA[i]]], L[body.tags[body.tagB[i]]], body.tagM[i]);
-  body.fur = f; body.armDown = 0.62;
+  // the head and the jaw are meshed on their own at a much finer resolution; the jaw is separate so the mouth can really open
+  const both = p => [p, { ...p, a: mir(p.a), b: p.b && mir(p.b) }], neck = { bone: 'chest', a: [0, 2.12, -0.12], b: [0, 2.3, -0.02], ra: 0.25, rb: 0.19, tag: 'fur', k: 0.2 };
+  const HD = [neck,
+    { bone: 'head', a: [0, 2.56, 0.07], b: [0, 2.71, 0.03], ra: 0.23, rb: 0.19, tag: 'crest', k: 0.12 }, { bone: 'head', a: [0, 2.82, -0.02], ra: 0.12, tag: 'crest', k: 0.2 },
+    { bone: 'head', a: [-0.07, 2.555, 0.215], b: [0.07, 2.555, 0.215], ra: 0.105, tag: 'face', k: 0.05 },
+    ...both({ bone: 'head', a: [0.03, 2.654, 0.315], b: [0.15, 2.645, 0.25], ra: 0.041, rb: 0.038, tag: 'brow', k: 0.045 }),
+    ...both({ bone: 'head', a: [0.128, 2.535, 0.245], b: [0.165, 2.57, 0.19], ra: 0.045, tag: 'face', k: 0.05 }),
+    { bone: 'head', a: [0, 2.635, 0.29], b: [0, 2.545, 0.352], ra: 0.026, rb: 0.036, tag: 'face', k: 0.035 },
+    { bone: 'head', a: [0, 2.522, 0.372], ra: 0.036, tag: 'nose', k: 0.025 }, ...both({ bone: 'head', a: [0.043, 2.508, 0.352], ra: 0.029, tag: 'nose', k: 0.02 }),
+    { bone: 'head', a: [-0.05, 2.465, 0.29], b: [0.05, 2.465, 0.29], ra: 0.082, tag: 'face', k: 0.05 },
+    ...both({ bone: 'head', a: [0, 2.428, 0.364], b: [0.092, 2.412, 0.298], ra: 0.021, rb: 0.015, tag: 'lip', k: 0.022 }),
+    ...both({ bone: 'head', a: [0.232, 2.6, 0.045], b: [0.245, 2.565, 0.05], ra: 0.05, rb: 0.035, tag: 'face', k: 0.025 }),
+    ...both({ bone: 'head', a: [0.088, 2.598, 0.345], ra: 0.05, k: 0.03, cut: true }), ...both({ bone: 'head', a: [0.027, 2.497, 0.398], ra: 0.0135, k: 0.012, cut: true }), ...both({ bone: 'head', a: [0.272, 2.59, 0.075], ra: 0.026, k: 0.015, cut: true }),
+  ], JW = [
+    ...both({ bone: 'jaw', a: [0, 2.386, 0.348], b: [0.086, 2.394, 0.288], ra: 0.021, rb: 0.015, tag: 'lip', k: 0.02 }),
+    { bone: 'jaw', a: [-0.03, 2.338, 0.295], b: [0.03, 2.338, 0.295], ra: 0.05, tag: 'face', k: 0.035 },
+    ...both({ bone: 'jaw', a: [0.05, 2.33, 0.24], b: [0.135, 2.4, 0.12], ra: 0.062, rb: 0.07, tag: 'beard', k: 0.05 }), { bone: 'jaw', a: [0, 2.285, 0.25], b: [0, 2.29, 0.16], ra: 0.05, rb: 0.07, tag: 'beard', k: 0.05 },
+  ], fine = res * 0.45;
+  const body = joinBodies([buildBody(bones, P, res), buildBody(bones, HD, fine, 0.03), buildBody(bones, JW, fine, 0.03)], { brow: 0.1, fur: 1, crest: 0.6, chest: 0.55, face: 0, nose: 0, lip: 0, beard: 0.42, hand: 0, foot: 0.45 });
+  // short fur on the throat, so the chin and an open mouth are not buried
+  const at = body.geo.attributes.position; for (let i = 0; i < body.n; i++) { const x = Math.abs(at.getX(i)), y = at.getY(i), z = at.getZ(i), k = clamp((z - 0.02) / 0.12) * clamp((0.36 - x) / 0.14) * clamp((y - 1.98) / 0.14); body.fur[i] *= 1 - 0.55 * k * (y < 2.45 ? 1 : 0); }
+  body.armDown = 0.62;
   return body;
 }
 export function humanBody(res = 0.04, o = {}) {
@@ -230,6 +248,23 @@ export function eyes(r, sep, y, z, { iris = '#1a1008', white = '#fff', glow = 0,
   g.userData.white = w; return g;
 }
 
+/** Wet, veined, amber eyes. Each eyeball is a child mesh so it can glance about on its own */
+export function beastEyes(r, sep, y, z) {
+  const W = 1024, H = 512, draw = glow => {
+    const c = document.createElement('canvas'); c.width = W; c.height = H; const x = c.getContext('2d'), cx = W / 4, cy = H / 2, R = 92; let g;
+    if (glow) { x.fillStyle = '#000'; x.fillRect(0, 0, W, H); } else {
+      g = x.createRadialGradient(cx, cy, R, cx, cy, 230); g.addColorStop(0, '#a88a68'); g.addColorStop(0.4, '#6e4a34'); g.addColorStop(1, '#2c1510'); x.fillStyle = g; x.fillRect(0, 0, W, H);
+      for (let i = 0; i < 46; i++) { let a = i / 46 * 6.283 + Math.random() * 0.1, d = 215; x.strokeStyle = `rgba(150,28,18,${0.15 + Math.random() * 0.35})`; x.lineWidth = 0.8 + Math.random() * 1.6; x.beginPath(); x.moveTo(cx + Math.cos(a) * d, cy + Math.sin(a) * d); while (d > 112 + (i * 37 % 50)) { d -= 13; a += (Math.random() - 0.5) * 0.12; x.lineTo(cx + Math.cos(a) * d, cy + Math.sin(a) * d); } x.stroke(); }
+    }
+    g = x.createRadialGradient(cx, cy, 20, cx, cy, R); g.addColorStop(0, '#f0b63a'); g.addColorStop(0.45, '#c06f12'); g.addColorStop(0.8, '#6e3006'); g.addColorStop(1, '#1c0a04'); x.fillStyle = g; x.beginPath(); x.arc(cx, cy, R, 0, 7); x.fill();
+    for (let i = 0; i < 150; i++) { const a = i / 150 * 6.283, q = 34 + Math.random() * 14, e = 62 + Math.random() * 24; x.strokeStyle = Math.random() < 0.5 ? 'rgba(255,224,130,.38)' : 'rgba(70,24,4,.42)'; x.lineWidth = 1.5; x.beginPath(); x.moveTo(cx + Math.cos(a) * q, cy + Math.sin(a) * q); x.lineTo(cx + Math.cos(a + 0.03) * e, cy + Math.sin(a + 0.03) * e); x.stroke(); }
+    x.fillStyle = glow ? '#000' : '#050302'; x.beginPath(); x.arc(cx, cy, 36, 0, 7); x.fill(); const t = new THREE.CanvasTexture(c); t.colorSpace = THREE.SRGBColorSpace; t.anisotropy = 4; return t;
+  };
+  const m = new THREE.MeshStandardMaterial({ map: draw(0), emissiveMap: draw(1), emissive: '#ffffff', emissiveIntensity: 0.2, roughness: 0.06 }), g = new THREE.Group();
+  for (const s of [1, -1]) { const e = new THREE.Mesh(new THREE.SphereGeometry(r, 28, 20), m); e.position.set(s * sep, y, z); e.userData.s = s; g.add(e); const h = new THREE.Mesh(new THREE.SphereGeometry(r * 0.1, 8, 6), HL); h.position.set(s * sep + r * 0.3, y + r * 0.3, z + r * 0.9); g.add(h); }
+  g.userData.white = m; g.userData.balls = g.children.filter(o => o.userData.s); return g;
+}
+
 // ---------- fur: instanced shells over a skinned mesh ----------
 export function furMaterial(u, shells) {
   const m = new THREE.MeshStandardMaterial({ roughness: 0.85, metalness: 0 });
@@ -246,17 +281,38 @@ export function furMaterial(u, shells) {
     s.fragmentShader = s.fragmentShader.replace('#include <common>', `#include <common>
       varying float vH; varying float vFur; varying vec3 vP; uniform vec3 uFur; uniform vec3 uTip; uniform vec3 uSkin; uniform float uTime; uniform float uDisco;
       vec3 h33(vec3 p){ p=fract(p*vec3(.1031,.1030,.0973)); p+=dot(p,p.yxz+33.33); return fract((p.xxy+p.yxx)*p.zyx); }
-      float vn(vec3 p){ vec3 i=floor(p),f=fract(p); f=f*f*(3.-2.*f); float r=0.; for(int k=0;k<8;k++){ vec3 o=vec3(k&1,(k>>1)&1,(k>>2)&1); vec3 w=mix(1.-f,f,o); r+=w.x*w.y*w.z*h33(i+o).x; } return r; }`)
+      float vn(vec3 p){ vec3 i=floor(p),f=fract(p); f=f*f*(3.-2.*f); float r=0.; for(int k=0;k<8;k++){ vec3 o=vec3(k&1,(k>>1)&1,(k>>2)&1); vec3 w=mix(1.-f,f,o); r+=w.x*w.y*w.z*h33(i+o).x; } return r; }
+      float crease(float d, float w){ return -exp(-d*d/(w*w)); }
+      // pores, forehead furrows, crow's feet, bags under the eyes and smile lines, in metres
+      float skinH(vec3 p){ float h = .0011*vn(p*170.)+.0016*vn(p*60.); if(p.y<2.25||p.z<.1) return h; vec3 q=vec3(abs(p.x),p.y,p.z); float wob=.006*vn(p*30.);
+        float e = length((q.xy-vec2(.088,2.598))*vec2(1.,1.2)); float low = smoothstep(2.6,2.57,q.y);
+        h += .0035*low*(crease(e-.062-wob*.5,.004)+.7*crease(e-.077-wob,.004));
+        h += .003*smoothstep(.125,.15,q.x)*crease(mod(q.y*1.+wob,.018)-.009,.0035)*smoothstep(.06,.02,abs(q.y-2.59));
+        h += .005*crease(q.x-(.052+(2.52-q.y)*.55)-wob*.6,.006)*smoothstep(2.41,2.44,q.y)*smoothstep(2.54,2.51,q.y);
+        h += .003*crease(mod(q.y+wob*.8,.017)-.0085,.003)*smoothstep(.034,.012,q.x)*smoothstep(2.56,2.58,q.y);
+        h += .0016*crease(mod(q.x+wob*.4,.011)-.0055,.002)*smoothstep(.03,.015,abs(q.y-2.407)); return h; }`)
       .replace('#include <color_fragment>', `
-        vec3 q = vP*62.; vec3 c = floor(q); vec3 r = h33(c); float clump = vn(vP*9.);
+        vec3 q = vP*(vP.y>2.33 && abs(vP.x)<.42 ? 118. : 62.); vec3 c = floor(q); vec3 r = h33(c); float clump = vn(vP*9.);
         float len = (0.5+0.5*r.x)*(0.62+0.5*clump)*smoothstep(.02,.35,vFur);
         float d = length(fract(q)-.5-(r-.5)*.35);
         if(vH>0.001 && (vH>len || d>mix(.78,.16,vH/max(len,.01)))) discard;
         vec3 fc = mix(uFur, uTip, clamp(vH*1.05+ (clump-.5)*.5,0.,1.));
         fc *= .82+.36*r.y; fc *= mix(.34,1.12,smoothstep(0.,.85,vH));
         if(uDisco>.5) fc *= .35+1.7*(.5+.5*cos(6.283*(vP.y*.7+uTime*.6+vec3(0.,.33,.67))));
-        vec3 sk = uSkin*(.85+.3*vn(vP*40.));
-        diffuseColor.rgb = mix(sk, fc, smoothstep(.03,.22,vFur));`);
+        vec3 fp = vec3(abs(vP.x), vP.y, vP.z); float onF = step(2.25,vP.y)*step(.1,vP.z);
+        vec3 sk = uSkin*(.8+.4*vn(vP*38.)); sk *= .88+.24*vn(vP*vec3(150.,150.,150.));
+        float eyeD = length((fp-vec3(.088,2.598,.31))*vec3(1.,1.15,.8)), lipD = abs(fp.y-(2.407-fp.x*.03)), nos = length((fp-vec3(.027,2.499,.39)));
+        sk = mix(sk, sk*vec3(.42,.36,.36), onF*smoothstep(.085,.045,eyeD));                     // dark, tired sockets
+        sk = mix(sk, vec3(.2,.085,.07)*(.8+.4*vn(vP*90.)), onF*smoothstep(.034,.016,lipD)*smoothstep(.11,.085,fp.x)*step(.25,vP.z)); // lips
+        sk = mix(sk, sk*vec3(.5,.45,.47), onF*smoothstep(.075,.035,length((fp-vec3(.02,2.515,.375))*vec3(.9,1.2,1.)))); sk = mix(sk, vec3(.012), onF*smoothstep(.021,.012,nos)); // leathery nose, nostrils
+        sk = mix(sk, sk*vec3(1.28,1.02,.95), onF*smoothstep(.07,.0,length(fp-vec3(.125,2.535,.28))));     // warmer cheeks
+        diffuseColor.rgb = mix(sk, fc, smoothstep(.03,.22,vFur));`)
+      .replace('#include <roughnessmap_fragment>', `#include <roughnessmap_fragment>
+        roughnessFactor = mix(roughnessFactor, mix(.62,.36,onF*smoothstep(.07,.03,min(lipD*2.,length(fp-vec3(0.,2.515,.38))))), 1.-smoothstep(.03,.2,vFur));`)
+      .replace('#include <normal_fragment_maps>', `#include <normal_fragment_maps>
+        vec3 px = dFdx(vP), py = dFdy(vP), vx = dFdx(-vViewPosition), vy = dFdy(-vViewPosition);
+        if(vFur<.25 && vH<.001){ float h0 = skinH(vP); vec2 dh = vec2(skinH(vP+px)-h0, skinH(vP+py)-h0)*(1.-vFur*4.); vec3 r1 = cross(vy,normal), r2 = cross(normal,vx); float dt = dot(vx,r1);
+          normal = normalize(abs(dt)*normal - sign(dt)*(dh.x*r1+dh.y*r2)); }`);
   };
   return m;
 }
